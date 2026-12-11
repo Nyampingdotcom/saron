@@ -1,0 +1,823 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Saron 3D</title>
+<meta name="claude:search" content="Saron gamelan Jawa 3D low-poly yang bisa dimainkan. Ketuk sembilan bilah perunggu bernada si(rendah) do re mi fa so la si do, dan bilah bergetar dengan cahaya, gelombang, dan percikan. Ada menu utama: main bebas atau pilih lagu Gundul Gundul Pacul dengan panduan bilah hijau menyala dan efek merah jika salah menekan. Rancak kayu mahoni merah berserat dengan ukiran sulur dan teratai prada emas, ujung bergulung seperti saron gamelan asli. Latar hitam polos, kamera dari atas sedikit serong. Mirip xylophone atau metalofon virtual.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800&display=swap">
+<style>
+  /* Layout: full-screen WebGL stage on pure black, HUD text pinned to corners */
+  :root {
+    --bg: #000000;
+    --fg: #f3e6cc;
+    --muted: #8d7a5c;
+    --gold: #e0b45a;
+    --font-ui: "Outfit", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: dark;
+  }
+  html, body { height: 100%; }
+  body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); overflow: hidden; }
+  #stage { position: fixed; inset: 0; touch-action: none; }
+  #stage canvas { display: block; width: 100%; height: 100%; outline: none; }
+  .hud {
+    position: fixed; pointer-events: none; user-select: none;
+    left: max(16px, env(safe-area-inset-left, 0px));
+    right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .top { top: calc(env(safe-area-inset-top, 0px) + 16px); display: flex; flex-direction: column; gap: 2px; }
+  .top h1 { margin: 0; font-weight: 800; font-size: 1.5rem; letter-spacing: 0.02em; color: var(--gold); }
+  .top p { margin: 0; font-size: 0.8rem; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+  .bottom {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+    text-align: center; font-size: 0.85rem; color: var(--muted); line-height: 1.5;
+  }
+  .bottom kbd {
+    font-family: var(--font-ui); font-weight: 600; color: var(--fg);
+    border: 1px solid #3a2f20; border-radius: 4px; padding: 0 5px; font-size: 0.75rem;
+  }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 0.9rem; pointer-events: none; }
+  @media (hover: none) { .keys { display: none; } }
+  .ov{position:fixed;inset:0;display:grid;place-items:center;padding:24px;z-index:20;background:radial-gradient(ellipse at center,rgba(0,0,0,.5),rgba(0,0,0,.9))}
+  .card{display:flex;flex-direction:column;gap:12px;width:min(340px,100%);text-align:center}
+  .card h2{margin:0;font-size:3.4rem;font-weight:800;color:var(--gold);letter-spacing:.04em}
+  .card h3{margin:0 0 6px;font-size:1.5rem;font-weight:800;color:var(--gold)}
+  .card p{margin:0 0 14px;color:var(--muted);text-transform:uppercase;letter-spacing:.12em;font-size:.8rem}
+  .card .st{color:var(--fg);text-transform:none;letter-spacing:0;font-size:.95rem;line-height:1.6;margin:0 0 10px}
+  .card button,#exit{font:600 1.05rem var(--font-ui);padding:15px 18px;border-radius:14px;border:1px solid #6b5326;background:linear-gradient(#e0b45a,#b98a35);color:#2a1706;cursor:pointer;transition:transform .12s,filter .12s}
+  .card button.alt,#exit{background:rgba(255,255,255,.05);color:var(--fg);border-color:#3a2f20}
+  .card button:hover,#exit:hover{filter:brightness(1.15);transform:translateY(-1px)}
+  .card button small{display:block;font-weight:400;font-size:.72rem;opacity:.75;margin-top:3px}
+  #exit{position:fixed;z-index:10;padding:8px 14px;font-size:.85rem;top:calc(env(safe-area-inset-top,0px) + 16px);right:max(16px,env(safe-area-inset-right,0px))}
+  #wrong{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:9;box-shadow:inset 0 0 140px 30px rgba(255,10,30,.7);background:radial-gradient(ellipse at center,rgba(255,20,40,0) 45%,rgba(255,20,40,.3) 100%)}
+  #wrong.on{animation:wr .55s ease-out}
+  @keyframes wr{0%{opacity:1}100%{opacity:0}}
+  .pbar{height:4px;background:#2a2012;border-radius:2px;margin-top:8px}
+  .pbar i{display:block;height:100%;width:0;background:#39ff7a;border-radius:2px;transition:width .2s}
+  #chips{display:flex;justify-content:center;gap:8px;align-items:center}
+  .chip{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;border:1px solid #3a2f20;color:var(--muted);font-weight:600;background:rgba(0,0,0,.5)}
+  .chip.cur{border-color:#39ff7a;color:#06240f;background:#39ff7a;box-shadow:0 0 18px #39ff7a;transform:scale(1.25);margin:0 4px}
+</style>
+
+<div id="stage"></div>
+<div id="loading">Menyiapkan saron…</div>
+<div id="menu" class="ov">
+  <div class="card" id="mMain"><h2>Saron</h2><p>Gamelan Jawa</p>
+    <button data-a="free">Bermain</button><button data-a="songs" class="alt">Pilih Lagu</button></div>
+  <div class="card" id="mSongs" hidden><h3>Pilih Lagu</h3>
+    <button data-a="song" data-s="gundul">Gundul Gundul Pacul<small>Lagu dolanan Jawa · 50 nada</small></button>
+    <button data-a="song" data-s="padang">Padang Wulan<small>Lagu dolanan Jawa · 49 nada</small></button>
+    <button data-a="back" class="alt">‹ Kembali</button></div>
+  <div class="card" id="mEnd" hidden><h3>Selesai!</h3><p id="eTitle">Gundul Gundul Pacul</p><div class="st" id="eStat"></div>
+    <button data-a="song">Main Lagi</button><button data-a="back" class="alt">Menu Utama</button></div>
+</div>
+<div id="wrong"></div>
+<button id="exit" hidden>‹ Menu</button>
+<div class="hud top" id="songTop" hidden style="padding-right:96px"><h1 id="sTitle">Gundul Gundul Pacul</h1><p id="sStat"></p><div class="pbar"><i id="sBar"></i></div></div>
+<div class="hud bottom" id="songBot" hidden><div id="chips"></div><div style="margin-top:12px"><span class="keys">Tekan <kbd>1</kbd>–<kbd>9</kbd> · </span>atau ketuk bilah</div></div>
+<div class="hud top" id="hudTop" hidden>
+  <h1>Saron</h1>
+  <p>Gamelan Jawa · 9 bilah · si – do'</p>
+</div>
+<div class="hud bottom" id="hudBot" hidden>
+  Ketuk atau geser jari di atas bilah<span class="keys"> · <kbd>1</kbd>–<kbd>9</kbd> atau <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <kbd>F</kbd> <kbd>G</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd></span>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  const loadingEl = document.getElementById('loading');
+  if (!window.THREE) { loadingEl.textContent = 'Three.js gagal dimuat. Muat ulang halaman.'; return; }
+
+  const NOTES = [
+    { name: 'si', num: '7', freq: 493.88, hue: 232, low: true },
+    { name: 'do', num: '1', freq: 523.25, hue: 8 },
+    { name: 're', num: '2', freq: 587.33, hue: 28 },
+    { name: 'mi', num: '3', freq: 659.25, hue: 46 },
+    { name: 'fa', num: '4', freq: 698.46, hue: 95 },
+    { name: 'so', num: '5', freq: 783.99, hue: 160 },
+    { name: 'la', num: '6', freq: 880.00, hue: 198 },
+    { name: 'si', num: '7', freq: 987.77, hue: 255 },
+    { name: "do'", num: '1', freq: 1046.50, hue: 318, high: true },
+  ];
+  const KEYMAP = { '1':0,'2':1,'3':2,'4':3,'5':4,'6':5,'7':6,'8':7,'9':8, a:0,s:1,d:2,f:3,g:4,h:5,j:6,k:7,l:8 };
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const col = (h) => new THREE.Color(h).convertSRGBToLinear();
+  const noteColor = (i, l = 0.6) => new THREE.Color().setHSL(NOTES[i].hue / 360, 0.85, l);
+
+  /* ---------- Renderer / scene ---------- */
+  const stage = document.getElementById('stage');
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setClearColor(0x000000, 1);
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  stage.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+
+  // Soft studio environment for the bronze reflections (built in-scene, no external files)
+  (function buildEnv() {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const env = new THREE.Scene();
+    env.background = new THREE.Color(0x050302);
+    const panel = (w, h, c, x, y, z, ry, rx) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide }));
+      m.position.set(x, y, z); m.rotation.set(rx || 0, ry || 0, 0); env.add(m);
+    };
+    panel(8, 3, 0xfff0d0, 0, 6, 0, 0, Math.PI / 2);
+    panel(4, 4, 0xffb060, -7, 2, 2, Math.PI / 2);
+    panel(3, 5, 0x9fb8ff, 7, 2, -3, -Math.PI / 2);
+    panel(10, 1.2, 0x804020, 0, 0.5, 7, Math.PI);
+    scene.environment = pmrem.fromScene(env, 0.04).texture;
+    pmrem.dispose();
+  })();
+
+  scene.add(new THREE.HemisphereLight(0xffe6c4, 0x140a05, 0.35));
+  const key = new THREE.DirectionalLight(0xffe2b8, 1.9);
+  key.position.set(-4, 11, 6);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.camera.left = -7; key.shadow.camera.right = 7;
+  key.shadow.camera.top = 5; key.shadow.camera.bottom = -5;
+  key.shadow.camera.near = 1; key.shadow.camera.far = 30;
+  key.shadow.bias = -0.0005; key.shadow.radius = 4;
+  scene.add(key);
+  const rim = new THREE.DirectionalLight(0x8fa8ff, 0.45);
+  rim.position.set(5, 4, -8);
+  scene.add(rim);
+  const flash = new THREE.PointLight(0xffffff, 0, 6, 2);
+  scene.add(flash);
+
+  /* ---------- Saron model ---------- */
+  const saron = new THREE.Group();
+  scene.add(saron);
+
+  const mkWood = (rx, ry) => {
+    const c = document.createElement('canvas'); c.width = 1024; c.height = 256;
+    const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, '#6c2415'); g.addColorStop(0.5, '#561a0f'); g.addColorStop(1, '#68200f');
+    x.fillStyle = g; x.fillRect(0, 0, 1024, 256);
+    for (let k = 0; k < 260; k++) { // serat kayu jati/mahoni
+      const y = Math.random() * 256, a = Math.random() * 14 + 3, ph = Math.random() * 6;
+      x.strokeStyle = Math.random() < 0.6 ? `rgba(30,8,3,${Math.random() * 0.35})` : `rgba(160,70,34,${Math.random() * 0.2})`;
+      x.lineWidth = Math.random() * 2.2 + 0.4; x.beginPath();
+      for (let u = 0; u <= 1024; u += 32) { const yy = y + Math.sin(u * 0.006 + ph) * a * 0.3; u ? x.lineTo(u, yy) : x.moveTo(u, yy); }
+      x.stroke();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
+    return t;
+  };
+  const woodMat = new THREE.MeshPhysicalMaterial({ map: mkWood(0.22, 1), roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.28 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: col(0x0b0604), roughness: 0.9 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: col(0xe0ae48), roughness: 0.3, metalness: 0.95, envMapIntensity: 1.3 });
+  const feltMat = new THREE.MeshStandardMaterial({ color: col(0x7a1420), roughness: 1 });
+
+  const SPACING = 1.12;
+  const BODY_LEN = 9 * SPACING + 1.3;
+  const BODY_H = 0.95, UP = 0.62, TOP = UP + BODY_H;
+
+  function addMesh(geo, mat, x, y, z, parent = saron) {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true; m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  }
+  // balok berbevel (tepi membulat) — dasar rancak
+  const slab = (len, h, d, bev, y, mat) => {
+    const L = len / 2 - bev, H = h - 2 * bev, D = d - 2 * bev, s = new THREE.Shape();
+    s.moveTo(-L, 0); s.lineTo(L, 0); s.lineTo(L, H); s.lineTo(-L, H); s.closePath();
+    const g = new THREE.ExtrudeGeometry(s, { depth: D, bevelEnabled: true, bevelSegments: 3, bevelSize: bev, bevelThickness: bev });
+    g.translate(0, 0, -D / 2);
+    return addMesh(g, mat, 0, y + bev, 0);
+  };
+  const roll = (r, len, x, y, mat) => { // gulungan ujung (ukel)
+    const g = new THREE.CylinderGeometry(r, r, len, 28); g.rotateX(Math.PI / 2);
+    return addMesh(g, mat, x, y, 0);
+  };
+  const tube = (pts, rad) => addMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 70, rad, 6, false), goldMat, 0, 0, 0);
+  const spiral = (cx, cy, z, r, turns, sx, rad = 0.028) => { // ukiran spiral emas
+    const p = [];
+    for (let k = 0; k <= 40; k++) { const t = k / 40, a = t * turns * Math.PI * 2 * sx, rr = r * (1 - 0.85 * t); p.push(new THREE.Vector3(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, z)); }
+    tube(p, rad);
+    addMesh(new THREE.SphereGeometry(rad * 1.9, 8, 6), goldMat, cx, cy, z);
+  };
+  const leafGeo = new THREE.SphereGeometry(0.09, 8, 6), petalGeo = new THREE.SphereGeometry(0.1, 10, 8);
+  const vine = (xa, xb, yc, z, amp, rad) => { // sulur daun
+    const wave = (t) => yc + Math.sin(t * Math.PI * 3) * amp, p = [];
+    for (let k = 0; k <= 24; k++) { const t = k / 24; p.push(new THREE.Vector3(xa + (xb - xa) * t, wave(t), z)); }
+    tube(p, rad);
+    for (let k = 1; k < 7; k++) {
+      const t = k / 7, dir = k % 2 ? 1 : -1;
+      const lf = addMesh(leafGeo, goldMat, xa + (xb - xa) * t, wave(t) + dir * amp * 0.7, z);
+      lf.scale.set(1.7, 0.6, 0.3); lf.rotation.z = dir * 0.7 * Math.sign(xb - xa);
+    }
+  };
+  const lotus = (x, y, z, s) => { // bunga teratai di tengah
+    const g = new THREE.Group(); g.position.set(x, y, z); g.scale.setScalar(s); saron.add(g);
+    for (let k = -4; k <= 4; k++) {
+      const a = k * 0.32, p = addMesh(petalGeo, goldMat, Math.sin(a) * 0.2, Math.cos(a) * 0.2, 0, g);
+      p.rotation.z = -a; p.scale.set(1, 2.2 + (4 - Math.abs(k)) * 0.15, 0.35);
+    }
+    addMesh(new THREE.SphereGeometry(0.12, 10, 8), goldMat, 0, 0, 0.03, g);
+  };
+
+  // Rancak atas (kayu mahoni berserat, mengilap)
+  slab(BODY_LEN, BODY_H, 3.1, 0.07, UP, woodMat);
+  addMesh(new THREE.BoxGeometry(BODY_LEN - 0.7, 0.02, 2.3), darkMat, 0, TOP + 0.01, 0); // rongga resonansi
+  // Rancak bawah (kaki) + pita emas pemisah
+  slab(BODY_LEN - 0.5, 0.5, 2.6, 0.06, 0, woodMat);
+  slab(BODY_LEN - 1.6, 0.14, 2.3, 0.02, 0.49, goldMat);
+
+  [-1, 1].forEach((sx) => { // gulungan ujung
+    roll(0.52, 3.24, sx * (BODY_LEN / 2 + 0.12), TOP - 0.32, woodMat);
+    roll(0.26, 2.64, sx * (BODY_LEN / 2 - 0.3), 0.3, woodMat);
+  });
+  [1, -1].forEach((f) => { // ukiran prada emas di sisi depan & belakang
+    const zU = f * 1.564, mid = UP + BODY_H / 2, zL = f * 1.312;
+    lotus(0, mid, zU, 1.5);
+    addMesh(new THREE.BoxGeometry(BODY_LEN - 1.2, 0.04, 0.03), goldMat, 0, TOP - 0.1, zU);
+    addMesh(new THREE.BoxGeometry(BODY_LEN - 1.2, 0.04, 0.03), goldMat, 0, UP + 0.1, zU);
+    lotus(0, 0.28, zL, 0.85);
+    [-1, 1].forEach((sx) => {
+      vine(sx * 0.85, sx * 5.0, mid, zU, 0.15, 0.03);
+      spiral(sx * (BODY_LEN / 2 + 0.12), TOP - 0.32, f * 1.634, 0.4, 1.7, sx * f);
+      vine(sx * 0.5, sx * 4.7, 0.28, zL, 0.07, 0.022);
+      spiral(sx * (BODY_LEN / 2 - 0.3), 0.3, f * 1.337, 0.2, 1.5, sx * f, 0.02);
+    });
+  });
+  // rel + alas felt tempat bilah
+  [-0.85, 0.85].forEach((z) => {
+    addMesh(new THREE.BoxGeometry(BODY_LEN - 0.4, 0.1, 0.22), woodMat, 0, TOP + 0.08, z);
+    addMesh(new THREE.BoxGeometry(BODY_LEN - 0.4, 0.03, 0.2), feltMat, 0, TOP + 0.145, z);
+  });
+  const BAR_BASE_Y = TOP + 0.16;
+
+  // Bilah (bronze bars) — convex cross-section, longer bars for lower notes
+  const barProfile = new THREE.Shape();
+  barProfile.moveTo(-0.44, 0); barProfile.lineTo(0.44, 0); barProfile.lineTo(0.46, 0.07);
+  barProfile.quadraticCurveTo(0.44, 0.17, 0.28, 0.17); barProfile.lineTo(-0.28, 0.17);
+  barProfile.quadraticCurveTo(-0.44, 0.17, -0.46, 0.07); barProfile.closePath();
+  const BAR_TOP = 0.19;
+
+  function makeLabelTexture(n) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 320;
+    const x = c.getContext('2d');
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    const draw = (color, dy) => {
+      x.fillStyle = color;
+      x.font = '600 70px Outfit, system-ui, sans-serif';
+      x.fillText(n.num, 128, 92 + dy);
+      if (n.high) { x.beginPath(); x.arc(128, 38 + dy, 8, 0, Math.PI * 2); x.fill(); }
+      if (n.low) { x.beginPath(); x.arc(128, 146 + dy, 8, 0, Math.PI * 2); x.fill(); }
+      x.font = '800 104px Outfit, system-ui, sans-serif';
+      x.fillText(n.name, 128, 218 + dy);
+    };
+    draw('rgba(255,228,160,0.55)', 3);   // highlight edge, reads as an engraved groove
+    draw('rgba(46,24,6,0.92)', 0);
+    const t = new THREE.CanvasTexture(c);
+    t.encoding = THREE.sRGBEncoding;
+    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    return t;
+  }
+
+  const glowTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const x = c.getContext('2d');
+    const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, 'rgba(255,255,255,0.45)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+  })();
+
+  const pegGeo = new THREE.LatheGeometry([[0,-0.12],[0.05,-0.12],[0.05,0.12],[0.075,0.14],[0.075,0.18],[0.035,0.22],[0,0.23]].map((q) => new THREE.Vector2(q[0], q[1])), 14);
+  const bars = [];
+  const labels = [];
+  NOTES.forEach((n, i) => {
+    const len = 2.57 - i * 0.07;
+    const g = new THREE.ExtrudeGeometry(barProfile, { depth: len - 0.1, bevelEnabled: true, bevelSegments: 3, bevelSize: 0.02, bevelThickness: 0.05, curveSegments: 8 });
+    g.translate(0, 0, -(len - 0.1) / 2);
+    const mat = new THREE.MeshStandardMaterial({
+      color: col(0xd6a86e), metalness: 0.9, roughness: 0.26,
+      emissive: noteColor(i, 0.5), emissiveIntensity: 0, envMapIntensity: 1.25,
+    });
+    const holder = new THREE.Group();
+    holder.position.set((i - 4) * SPACING, BAR_BASE_Y, 0);
+    saron.add(holder);
+    const bar = new THREE.Mesh(g, mat);
+    bar.castShadow = true; bar.receiveShadow = true;
+    bar.userData.index = i;
+    holder.add(bar);
+
+    const label = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.78),
+      new THREE.MeshBasicMaterial({ map: makeLabelTexture(n), transparent: true, depthWrite: false, toneMapped: false }));
+    label.rotation.x = -Math.PI / 2;
+    label.position.set(0, BAR_TOP + 0.003, -0.3);
+    label.renderOrder = 2;
+    bar.add(label);
+    labels.push(label);
+
+    [-0.85, 0.85].forEach((z) => addMesh(pegGeo, goldMat, 0, 0.13, z, holder));
+
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex, color: noteColor(i, 0.6), transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+    }));
+    glow.position.set(0, 0.35, 0);
+    glow.scale.set(2.2, 2.2, 1);
+    holder.add(glow);
+
+    bars.push({ holder, bar, mat, glow, amp: 0, t: 10, hover: 0, hoverTarget: 0 });
+  });
+
+  const GREEN = new THREE.Color(0x39ff7a), RED = new THREE.Color(0xff1e2a);
+  bars.forEach((b, i) => {
+    b.ne = noteColor(i, 0.5); b.ng = noteColor(i, 0.6); b.gw = 0; b.bad = 0;
+    b.arrow = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.45, 4), new THREE.MeshBasicMaterial({ color: GREEN, toneMapped: false }));
+    b.arrow.rotation.x = Math.PI; b.arrow.visible = false; b.holder.add(b.arrow);
+    b.gg = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: GREEN, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    b.gg.position.set(0, 0.35, 0); b.gg.scale.set(2.6, 2.6, 1); b.holder.add(b.gg);
+  });
+
+  // redraw labels once the web font is ready
+  if (document.fonts && document.fonts.load) {
+    Promise.all([document.fonts.load('800 104px Outfit'), document.fonts.load('600 70px Outfit')]).then(() => {
+      labels.forEach((l, i) => { l.material.map.dispose(); l.material.map = makeLabelTexture(NOTES[i]); l.material.needsUpdate = true; });
+    }).catch(() => {});
+  }
+
+  /* ---------- Tabuh (mallet) ---------- */
+  const mallet = new THREE.Group();
+  const swing = new THREE.Group(); swing.position.y = 1.9; mallet.add(swing); // pivot at the grip, like a hammer
+  {
+    const headMat = new THREE.MeshStandardMaterial({ color: col(0xa8743e), roughness: 0.6, flatShading: true });
+    const handleMat = new THREE.MeshStandardMaterial({ color: col(0x3b1d0e), roughness: 0.7, flatShading: true });
+    const head = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.62, 8), headMat);
+    head.rotation.x = Math.PI / 2; head.position.y = -1.9; head.castShadow = true;
+    swing.add(head);
+    [-1, 1].forEach((s) => {
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 8), goldMat);
+      cap.rotation.x = Math.PI / 2; cap.position.set(0, -1.9, s * 0.3); swing.add(cap);
+    });
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 1.9, 6), handleMat);
+    // handle stays vertical, perpendicular to the head
+    handle.position.set(0, -0.95, 0);
+    handle.castShadow = true;
+    swing.add(handle);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), goldMat); knob.castShadow = true; swing.add(knob);
+  }
+  saron.add(mallet);
+  const MALLET_CONTACT = BAR_BASE_Y + BAR_TOP + 0.16;
+  const MALLET_REST = MALLET_CONTACT + 0.85;
+  const malletState = { x: 0, targetX: 0, s: 10 };
+  mallet.position.set(0, MALLET_REST, 0.45);
+
+  /* ---------- Effects pools ---------- */
+  const fx = new THREE.Group();
+  scene.add(fx);
+
+  const sparkGeo = new THREE.TetrahedronGeometry(0.06, 0);
+  const sparks = [];
+  for (let k = 0; k < 180; k++) {
+    const m = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, toneMapped: false, blending: THREE.AdditiveBlending, depthWrite: false }));
+    m.visible = false; fx.add(m);
+    sparks.push({ m, v: new THREE.Vector3(), spin: new THREE.Vector3(), life: 0, max: 1 });
+  }
+  let sparkCursor = 0;
+
+  const ringGeo = new THREE.RingGeometry(0.88, 1, 48);
+  ringGeo.rotateX(-Math.PI / 2);
+  const rings = [];
+  for (let k = 0; k < 20; k++) {
+    const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, toneMapped: false, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    m.visible = false; fx.add(m);
+    rings.push({ m, life: 0, max: 0.9, delay: 0 });
+  }
+  let ringCursor = 0;
+
+  const textTex = NOTES.map((n, i) => {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+    const x = c.getContext('2d');
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = '800 84px Outfit, system-ui, sans-serif';
+    x.shadowColor = `hsl(${n.hue},90%,60%)`; x.shadowBlur = 24;
+    x.fillStyle = `hsl(${n.hue},95%,82%)`;
+    x.fillText(n.name, 128, 66);
+    const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t;
+  });
+  const floaters = [];
+  for (let k = 0; k < 16; k++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, depthTest: false, toneMapped: false }));
+    s.visible = false; s.renderOrder = 10; fx.add(s);
+    floaters.push({ s, life: 0, max: 1.1, base: new THREE.Vector3() });
+  }
+  let floatCursor = 0;
+
+  /* ---------- Audio ---------- */
+  let ac = null, master = null, noiseBuf = null;
+  const voices = [];
+  const PARTIALS = [ // [ratio, gain, decay seconds] — bronze bar: fundamental + inharmonic overtones
+    [1, 0.55, 2.9], [1.0035, 0.22, 2.6], [2.76, 0.12, 1.0], [2.0, 0.05, 1.4], [5.4, 0.05, 0.4], [8.93, 0.025, 0.16],
+  ];
+  function initAudio() {
+    if (ac) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    ac = new AC({ latencyHint: 'interactive' });
+    const comp = ac.createDynamicsCompressor();
+    comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
+    master = ac.createGain(); master.gain.value = 0.6;
+    master.connect(comp); comp.connect(ac.destination);
+    // generated hall reverb
+    const len = Math.floor(ac.sampleRate * 2.4);
+    const ir = ac.createBuffer(2, len, ac.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (let n = 0; n < len; n++) d[n] = (Math.random() * 2 - 1) * Math.pow(1 - n / len, 3.2);
+    }
+    const conv = ac.createConvolver(); conv.buffer = ir;
+    const wet = ac.createGain(); wet.gain.value = 0.22;
+    master.connect(conv); conv.connect(wet); wet.connect(comp);
+    noiseBuf = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.05), ac.sampleRate);
+    const nd = noiseBuf.getChannelData(0);
+    for (let n = 0; n < nd.length; n++) nd[n] = (Math.random() * 2 - 1) * (1 - n / nd.length);
+  }
+  function playTone(i, vel) {
+    initAudio();
+    if (!ac) return;
+    if (ac.state === 'suspended') ac.resume();
+    const t = ac.currentTime;
+    const f = NOTES[i].freq;
+    const prev = voices[i];
+    if (prev) { // damp the ringing bar like a player's left hand (mathet)
+      prev.gain.cancelScheduledValues(t);
+      prev.gain.setValueAtTime(prev.gain.value, t);
+      prev.gain.linearRampToValueAtTime(0, t + 0.035);
+    }
+    const vg = ac.createGain();
+    vg.gain.value = vel;
+    vg.connect(master);
+    voices[i] = vg;
+    const lenMul = 1.25 - i * 0.05;
+    PARTIALS.forEach(([r, a, d]) => {
+      const o = ac.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f * r;
+      const g = ac.createGain();
+      const end = t + d * lenMul;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(a, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, end);
+      o.connect(g); g.connect(vg);
+      o.start(t); o.stop(end + 0.05);
+    });
+    const ns = ac.createBufferSource(); ns.buffer = noiseBuf;
+    const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f * 3.2; bp.Q.value = 1.2;
+    const ng = ac.createGain(); ng.gain.value = 0.22;
+    ns.connect(bp); bp.connect(ng); ng.connect(vg); ns.start(t);
+  }
+
+  /* ---------- Strike ---------- */
+  const tmpV = new THREE.Vector3();
+  let shake = 0;
+  function strike(i, vel = 1) {
+    playTone(i, vel);
+    const b = bars[i];
+    b.amp = Math.min(1.25, b.amp * 0.35 + 1);
+    b.t = 0;
+
+    malletState.targetX = b.holder.position.x;
+    malletState.x = malletState.targetX;
+    malletState.s = 0;
+
+    // world position of the contact point
+    b.holder.localToWorld(tmpV.set(0, BAR_TOP, 0.45));
+    const c = noteColor(i, 0.6);
+    flash.position.copy(tmpV).add(new THREE.Vector3(0, 0.8, 0));
+    flash.color.copy(c);
+    flash.intensity = 4;
+    if (!reduceMotion) shake = 0.05;
+
+    // rings
+    for (let r = 0; r < 2; r++) {
+      const R = rings[ringCursor]; ringCursor = (ringCursor + 1) % rings.length;
+      R.m.position.copy(tmpV).y += 0.02;
+      R.m.material.color.copy(noteColor(i, r ? 0.75 : 0.6));
+      R.life = 0; R.delay = r * 0.09; R.max = 0.85 + r * 0.15; R.m.visible = false;
+    }
+    // sparks
+    const count = reduceMotion ? 6 : 22;
+    for (let k = 0; k < count; k++) {
+      const S = sparks[sparkCursor]; sparkCursor = (sparkCursor + 1) % sparks.length;
+      S.m.position.copy(tmpV);
+      const a = Math.random() * Math.PI * 2, sp = 1 + Math.random() * 2.2;
+      S.v.set(Math.cos(a) * sp, 2.6 + Math.random() * 3, Math.sin(a) * sp * 0.8);
+      S.spin.set(Math.random() * 12, Math.random() * 12, Math.random() * 12);
+      S.life = 0; S.max = 0.6 + Math.random() * 0.6;
+      S.m.material.color.copy(noteColor(i, 0.55 + Math.random() * 0.35));
+      S.m.visible = true;
+    }
+    // floating note name
+    const F = floaters[floatCursor]; floatCursor = (floatCursor + 1) % floaters.length;
+    F.s.material.map = textTex[i]; F.s.material.needsUpdate = true;
+    b.holder.localToWorld(F.base.set(0, BAR_TOP + 0.9, -0.2));
+    F.life = 0; F.s.visible = true;
+  }
+
+  /* ---------- Input ---------- */
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const barMeshes = bars.map((b) => b.bar);
+  function pickBar(e) {
+    const r = renderer.domElement.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const hit = raycaster.intersectObjects(barMeshes, false)[0];
+    return hit ? hit.object.userData.index : -1;
+  }
+  const activePointers = new Map();
+  let hovered = -1;
+  const el = renderer.domElement;
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch (_) {}
+    const i = pickBar(e);
+    activePointers.set(e.pointerId, i);
+    if (i >= 0) hit(i, 1);
+  });
+  el.addEventListener('pointermove', (e) => {
+    const i = pickBar(e);
+    if (e.pointerType === 'mouse') { hovered = i; el.style.cursor = i >= 0 ? 'pointer' : 'default'; if (i >= 0 && malletState.s > 0.35) malletState.targetX = bars[i].holder.position.x; }
+    if (activePointers.has(e.pointerId)) {
+      const last = activePointers.get(e.pointerId);
+      if (mode === 'free' && i >= 0 && i !== last) strike(i, 0.85); // glissando
+      activePointers.set(e.pointerId, i);
+    }
+  });
+  const endPointer = (e) => activePointers.delete(e.pointerId);
+  el.addEventListener('pointerup', endPointer);
+  el.addEventListener('pointercancel', endPointer);
+  el.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hovered = -1; });
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    const dm = /^(?:Digit|Numpad)([1-9])$/.exec(e.code); // works for top-row digits and numpad
+    const i = dm ? +dm[1] - 1 : KEYMAP[e.key.toLowerCase()];
+    if (i !== undefined) { e.preventDefault(); hit(i, 1); }
+  });
+
+  /* ---------- Layout / camera ---------- */
+  let portrait = false;
+  const target = new THREE.Vector3(0, 1.0, 0.15);
+  const camDir = new THREE.Vector3(0.12, 0.92, 0.42).normalize(); // from above, slightly angled
+  let camBase = new THREE.Vector3();
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    portrait = camera.aspect < 0.85;
+    saron.rotation.y = portrait ? Math.PI / 2 : 0;
+    labels.forEach((l) => { l.rotation.z = portrait ? -Math.PI / 2 : 0; });
+    const halfW = portrait ? 2.2 : BODY_LEN / 2 + 0.6;
+    const halfD = portrait ? BODY_LEN / 2 + 0.5 : 2.4;
+    const tv = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const dist = Math.max(halfW / (tv * camera.aspect), halfD / tv) * 1.12 + 1.5;
+    camBase.copy(target).addScaledVector(camDir, dist);
+    camera.position.copy(camBase);
+    camera.lookAt(target);
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  /* ---------- Menu & lagu ---------- */
+  const $ = (id) => document.getElementById(id);
+  const PH1 = [1,3,1,3,4,5,5,7,8,7,8,7,5], PH2 = [1,3,5,4,4,5,4,3,1,4,3,1];
+  // indeks bilah: 0 = si rendah, 1 = do ... 7 = si, 8 = do'
+  const PW = [5,5,4,3, 5,1,3,2,4, 0,2,1,
+              1,3,4,5,6,7,8, 8,7,6,5,6,3,5,
+              5,6,7,8,8,8,7,6,5,6,4, 8,7,6,5,5, 1,4,3,3, 2,2,1];
+  const SONGS = {
+    gundul: { title: 'Gundul Gundul Pacul', notes: [...PH1, ...PH1, ...PH2, ...PH2] },
+    padang: { title: 'Padang Wulan', notes: PW },
+  };
+  let curSong = 'gundul', SONG = SONGS.gundul.notes;
+  let mode = 'menu', pos = 0, errors = 0, combo = 0, bestCombo = 0, ending = false;
+  const wrongEl = $('wrong');
+  const xTex = (() => {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+    const x = c.getContext('2d'); x.lineCap = 'round'; x.lineWidth = 16;
+    x.shadowColor = '#ff1e2a'; x.shadowBlur = 24; x.strokeStyle = '#ff6a70';
+    x.beginPath(); x.moveTo(88, 24); x.lineTo(168, 104); x.moveTo(168, 24); x.lineTo(88, 104); x.stroke();
+    const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t;
+  })();
+
+  function setMode(m) {
+    mode = m;
+    const menu = m === 'menu' || m === 'end';
+    $('menu').hidden = !menu;
+    $('hudTop').hidden = $('hudBot').hidden = m !== 'free';
+    $('songTop').hidden = $('songBot').hidden = m !== 'song';
+    $('exit').hidden = menu;
+    activePointers.clear();
+  }
+  function showCard(id) { ['mMain', 'mSongs', 'mEnd'].forEach((c) => { $(c).hidden = c !== id; }); }
+  function startSong(id) {
+    if (id && SONGS[id]) curSong = id;
+    SONG = SONGS[curSong].notes;
+    $('sTitle').textContent = $('eTitle').textContent = SONGS[curSong].title;
+    pos = 0; errors = 0; combo = 0; bestCombo = 0; ending = false;
+    setMode('song'); updateHud();
+  }
+  function updateHud() {
+    $('sStat').textContent = `Nada ${pos}/${SONG.length} · Salah ${errors} · Kombo ${combo}`;
+    $('sBar').style.width = (pos / SONG.length * 100) + '%';
+    $('chips').innerHTML = SONG.slice(pos, pos + 8).map((n, k) =>
+      `<span class="chip${k ? '' : ' cur'}">${NOTES[n].num}${NOTES[n].high ? "'" : ''}${NOTES[n].low ? '\u0323' : ''}</span>`).join('');
+  }
+  function finish() {
+    ending = true;
+    setTimeout(() => {
+      const acc = Math.round(SONG.length / (SONG.length + errors) * 100);
+      $('eStat').innerHTML = `Akurasi <b>${acc}%</b><br>Salah <b>${errors}</b> · Kombo terbaik <b>${bestCombo}</b>`;
+      showCard('mEnd'); setMode('end');
+    }, 1100);
+  }
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-a]'); if (!a) return;
+    initAudio(); if (ac && ac.state === 'suspended') ac.resume();
+    const act = a.dataset.a;
+    if (act === 'free') setMode('free');
+    else if (act === 'songs') showCard('mSongs');
+    else if (act === 'song') startSong(a.dataset.s);
+    else if (act === 'back') showCard('mMain');
+  });
+  $('exit').addEventListener('click', () => { showCard('mMain'); setMode('menu'); });
+  setMode('menu');
+
+  function hit(i, vel) {
+    if (mode === 'free') { strike(i, vel); return; }
+    if (mode !== 'song' || ending) return;
+    if (i === SONG[pos]) {
+      strike(i, vel); pos++; combo++; bestCombo = Math.max(bestCombo, combo);
+      updateHud();
+      if (pos >= SONG.length) finish();
+    } else wrongHit(i);
+  }
+
+  function playBuzz() {
+    if (!ac) return;
+    const t = ac.currentTime, o = ac.createOscillator();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.28);
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 650;
+    const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.5, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
+    o.connect(lp); lp.connect(g); g.connect(master); o.start(t); o.stop(t + 0.38);
+  }
+  function wrongHit(i) {
+    errors++; combo = 0; updateHud();
+    playTone(i, 0.45); playBuzz();
+    const b = bars[i];
+    b.amp = Math.min(1.25, b.amp * 0.35 + 0.8); b.t = 0; b.bad = 1;
+    malletState.targetX = malletState.x = b.holder.position.x; malletState.s = 0;
+    b.holder.localToWorld(tmpV.set(0, BAR_TOP, 0.45));
+    flash.position.copy(tmpV).add(new THREE.Vector3(0, 0.8, 0)); flash.color.copy(RED); flash.intensity = 7;
+    if (!reduceMotion) shake = 0.2;
+    wrongEl.classList.remove('on'); void wrongEl.offsetWidth; wrongEl.classList.add('on');
+    for (let r = 0; r < 3; r++) {
+      const R = rings[ringCursor]; ringCursor = (ringCursor + 1) % rings.length;
+      R.m.position.copy(tmpV).y += 0.02; R.m.material.color.copy(RED).lerp(new THREE.Color(0xff9a8a), r * 0.25);
+      R.life = 0; R.delay = r * 0.07; R.max = 0.7 + r * 0.12; R.m.visible = false;
+    }
+    const count = reduceMotion ? 10 : 40;
+    for (let k = 0; k < count; k++) {
+      const S = sparks[sparkCursor]; sparkCursor = (sparkCursor + 1) % sparks.length;
+      S.m.position.copy(tmpV);
+      const a = Math.random() * Math.PI * 2, sp = 1.5 + Math.random() * 3;
+      S.v.set(Math.cos(a) * sp, 1.5 + Math.random() * 4, Math.sin(a) * sp * 0.8);
+      S.spin.set(Math.random() * 20, Math.random() * 20, Math.random() * 20);
+      S.life = 0; S.max = 0.5 + Math.random() * 0.6;
+      S.m.material.color.setHSL(Math.random() * 0.03, 1, 0.4 + Math.random() * 0.25);
+      S.m.visible = true;
+    }
+    const F = floaters[floatCursor]; floatCursor = (floatCursor + 1) % floaters.length;
+    F.s.material.map = xTex; F.s.material.needsUpdate = true;
+    b.holder.localToWorld(F.base.set(0, BAR_TOP + 0.9, -0.2));
+    F.life = 0; F.s.visible = true;
+  }
+
+  /* ---------- Loop ---------- */
+  const clock = new THREE.Clock();
+  let elapsed = 0;
+  const orbs = [];
+  saron.traverse((o) => { if (o.userData.spin) orbs.push(o); });
+
+  renderer.setAnimationLoop(() => {
+    const dt = Math.min(clock.getDelta(), 1 / 30);
+    elapsed += dt;
+
+    bars.forEach((b, i) => {
+      b.t += dt;
+      b.amp *= Math.exp(-dt * 2.6);
+      if (b.amp < 0.001) b.amp = 0;
+      const a = reduceMotion ? b.amp * 0.3 : b.amp;
+      const vib = a * Math.sin(b.t * 58) ;
+      const dip = a * Math.exp(-b.t * 22);
+      b.bar.position.y = -0.06 * dip + 0.012 * vib;
+      b.bar.rotation.z = 0.03 * vib;
+      b.bar.rotation.x = 0.012 * a * Math.sin(b.t * 43 + 1.3);
+      b.bar.scale.set(1 + 0.03 * dip, 1 - 0.18 * dip, 1);
+      b.hover += ((hovered === i ? 1 : 0) - b.hover) * (1 - Math.exp(-dt * 12));
+      const guided = mode === 'song' && !ending && SONG[pos] === i;
+      b.gw += ((guided ? 1 : 0) - b.gw) * (1 - Math.exp(-dt * 14));
+      b.bad *= Math.exp(-dt * 3.2); if (b.bad < 0.01) b.bad = 0;
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 6);
+      b.mat.emissive.copy(b.ne).lerp(GREEN, b.gw * (1 - Math.min(b.amp, 1))).lerp(RED, b.bad);
+      b.mat.emissiveIntensity = 0.08 * b.hover + 1.1 * Math.pow(Math.min(b.amp, 1), 1.6) + b.gw * (0.55 + 0.35 * pulse) + 1.3 * b.bad;
+      b.glow.material.color.copy(b.ng).lerp(RED, b.bad);
+      b.glow.material.opacity = 0.85 * Math.min(b.amp, 1) + 0.06 * b.hover;
+      b.gg.material.opacity = b.gw * (0.45 + 0.3 * pulse);
+      b.arrow.visible = b.gw > 0.05;
+      b.arrow.scale.setScalar(b.gw);
+      b.arrow.position.set(0, BAR_TOP + 0.8 + 0.12 * Math.sin(elapsed * 6), -0.3);
+      b.bar.position.x = Math.sin(b.t * 90) * 0.07 * b.bad;
+      const gs = 2 + 0.9 * dip + 0.2 * b.amp;
+      b.glow.scale.set(gs, gs, 1);
+    });
+
+    // mallet
+    malletState.s += dt;
+    malletState.x += (malletState.targetX - malletState.x) * (1 - Math.exp(-dt * 16));
+    const s = malletState.s;
+    const lift = 1 - Math.exp(-s * 11) * Math.cos(s * 7);
+    mallet.position.x = malletState.x;
+    const lf = Math.min(lift, 1.08);
+    const th = Math.PI / 2; // handle lies perfectly horizontal, pointing toward the player
+    mallet.position.z = 0.45 + 1.9;   // grip end toward the player, head ends exactly above the strike point
+    mallet.position.y = MALLET_CONTACT + (MALLET_REST - MALLET_CONTACT) * lf + Math.sin(elapsed * 1.6) * 0.03 - 1.9 * (1 - Math.cos(th)) + 0.15; // +0.15: the standing head is taller, so its flat bottom still touches the bar
+    swing.rotation.x = th; // horizontal: moves straight up and down onto the bar
+
+    flash.intensity *= Math.exp(-dt * 7);
+
+    rings.forEach((R) => {
+      if (R.life >= R.max) { R.m.visible = false; return; }
+      R.life += dt;
+      const lt = R.life - R.delay;
+      if (lt < 0) return;
+      R.m.visible = true;
+      const p = Math.min(lt / (R.max - R.delay), 1);
+      const e = 1 - Math.pow(1 - p, 3);
+      const sc = 0.25 + e * 2.4;
+      R.m.scale.set(sc, 1, sc);
+      R.m.material.opacity = (1 - p) * 0.9;
+    });
+
+    sparks.forEach((S) => {
+      if (!S.m.visible) return;
+      S.life += dt;
+      if (S.life >= S.max) { S.m.visible = false; return; }
+      S.v.y -= 9.5 * dt;
+      S.v.multiplyScalar(Math.exp(-dt * 1.2));
+      S.m.position.addScaledVector(S.v, dt);
+      S.m.rotation.x += S.spin.x * dt; S.m.rotation.y += S.spin.y * dt; S.m.rotation.z += S.spin.z * dt;
+      const p = S.life / S.max;
+      const sc = (1 - p) * 1.4;
+      S.m.scale.setScalar(Math.max(sc, 0.001));
+      S.m.material.opacity = 1 - p * p;
+    });
+
+    floaters.forEach((F) => {
+      if (!F.s.visible) return;
+      F.life += dt;
+      const p = F.life / F.max;
+      if (p >= 1) { F.s.visible = false; return; }
+      const e = 1 - Math.pow(1 - p, 3);
+      F.s.position.copy(F.base); F.s.position.y += e * 1.3;
+      const sc = 0.9 + 0.35 * Math.sin(Math.min(p * 6, Math.PI / 2));
+      F.s.scale.set(1.6 * sc, 0.8 * sc, 1);
+      F.s.material.opacity = p < 0.15 ? p / 0.15 : 1 - (p - 0.15) / 0.85;
+    });
+
+    orbs.forEach((o) => { o.rotation.y += dt * 0.6; o.rotation.x += dt * 0.25; });
+
+    shake *= Math.exp(-dt * 14);
+    camera.position.set(
+      camBase.x + (Math.random() - 0.5) * shake + ((mode === 'menu' || mode === 'end') ? Math.sin(elapsed * 0.35) * 0.6 : 0),
+      camBase.y + (Math.random() - 0.5) * shake,
+      camBase.z + (Math.random() - 0.5) * shake
+    );
+    camera.lookAt(target);
+
+    renderer.render(scene, camera);
+  });
+
+  loadingEl.hidden = true;
+})();
+</script>
+
+</body></html>
