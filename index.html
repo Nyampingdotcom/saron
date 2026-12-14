@@ -678,68 +678,92 @@
   await progress(0.8, 'Menyetel suara gamelan…');
 
   /* ---------- Audio ---------- */
-  let ac = null, master = null, noiseBuf = null;
+  // Tiap nada di-render SEKALI ke AudioBuffer (saat loading). Saat ditekan cukup 1 BufferSource,
+  // bukan ±7 osilator + gain + filter => beban audio sangat ringan, suara tidak pecah di Android.
+  let ac = null, master = null;
+  const noteBufs = [];
   const voices = [];
-  const PARTIALS = (LOW
-    ? [[1, 0.55, 2.9], [1.0035, 0.22, 2.6], [2.76, 0.12, 1.0], [2.0, 0.05, 1.4]]          // HP: lebih sedikit osilator per ketukan
-    : [[1, 0.55, 2.9], [1.0035, 0.22, 2.6], [2.76, 0.12, 1.0], [2.0, 0.05, 1.4], [5.4, 0.05, 0.4], [8.93, 0.025, 0.16]]);
+  const PARTIALS = [ // [rasio, gain, lama peluruhan detik] — bilah perunggu: dasar + overtone tak harmonik
+    [1, 0.55, 2.9], [1.0035, 0.22, 2.6], [2.76, 0.12, 1.0], [2.0, 0.05, 1.4], [5.4, 0.05, 0.4], [8.93, 0.025, 0.16],
+  ];
   function initAudio() {
     if (ac) return;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
-    ac = new AC({ latencyHint: 'interactive' });
+    ac = new AC({ latencyHint: LOW ? 'balanced' : 'interactive' });   // 'balanced' = buffer lebih aman di Android
     const comp = ac.createDynamicsCompressor();
-    comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
-    master = ac.createGain(); master.gain.value = 0.6;
+    comp.threshold.value = -14; comp.knee.value = 12; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.25;
+    master = ac.createGain(); master.gain.value = 0.7;
     master.connect(comp); comp.connect(ac.destination);
-    // reverb hall buatan (dibuat tanpa Math.pow di tiap sampel, jadi cepat)
-    const len = Math.floor(ac.sampleRate * (LOW ? 1.6 : 2.4));
-    const ir = ac.createBuffer(2, len, ac.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const d = ir.getChannelData(ch);
-      for (let n = 0; n < len; n++) { const r = 1 - n / len; d[n] = (Math.random() * 2 - 1) * r * r * r; }
+    if (!LOW) { // reverb convolver hanya di desktop (berat untuk CPU HP)
+      const len = Math.floor(ac.sampleRate * 2.4);
+      const ir = ac.createBuffer(2, len, ac.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = ir.getChannelData(ch);
+        for (let n = 0; n < len; n++) { const r = 1 - n / len; d[n] = (Math.random() * 2 - 1) * r * r * r; }
+      }
+      const conv = ac.createConvolver(); conv.buffer = ir;
+      const wet = ac.createGain(); wet.gain.value = 0.22;
+      master.connect(conv); conv.connect(wet); wet.connect(comp);
     }
-    const conv = ac.createConvolver(); conv.buffer = ir;
-    const wet = ac.createGain(); wet.gain.value = 0.22;
-    master.connect(conv); conv.connect(wet); wet.connect(comp);
-    noiseBuf = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.05), ac.sampleRate);
-    const nd = noiseBuf.getChannelData(0);
-    for (let n = 0; n < nd.length; n++) nd[n] = (Math.random() * 2 - 1) * (1 - n / nd.length);
   }
-  try { initAudio(); } catch (_) {}      // dibuat saat loading (masih 'suspended' sampai pemain menyentuh layar)
+  async function buildNoteBuffers() {
+    if (!ac) return;
+    const sr = ac.sampleRate, TAU = Math.PI * 2;
+    for (let i = 0; i < NOTES.length; i++) {
+      const f = NOTES[i].freq, lenMul = 1.25 - i * 0.05;
+      const len = Math.floor(sr * 3.2 * lenMul);
+      const buf = ac.createBuffer(1, len, sr), d = buf.getChannelData(0);
+      PARTIALS.forEach(([r, a, dec]) => {
+        const w = TAU * f * r / sr, T = dec * lenMul;
+        const n = Math.min(len, Math.floor(sr * T)), aN = Math.floor(sr * 0.004);
+        const kd = Math.pow(0.0001 / a, 1 / (sr * (T - 0.004)));      // peluruhan eksponensial -> -80 dB
+        let env = a;
+        for (let k = 0; k < n; k++) {
+          d[k] += Math.sin(w * k) * env * (k < aN ? k / aN : 1);
+          env *= kd;
+        }
+      });
+      // denting pukulan: derau singkat lewat bandpass (biquad RBJ) di f*3.2
+      const w0 = TAU * f * 3.2 / sr, al = Math.sin(w0) / 2.4, a0 = 1 + al;
+      const b0 = al / a0, b2 = -al / a0, a1 = -2 * Math.cos(w0) / a0, a2 = (1 - al) / a0;
+      const nn = Math.floor(sr * 0.05);
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (let k = 0; k < nn; k++) {
+        const x = (Math.random() * 2 - 1) * (1 - k / nn) * 0.22;
+        const y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = x; y2 = y1; y1 = y;
+        d[k] += y;
+      }
+      // normalisasi puncak (cegah clipping) + fade-out akhir (cegah 'klik')
+      let pk = 0; for (let k = 0; k < len; k++) { const v = Math.abs(d[k]); if (v > pk) pk = v; }
+      const sc = pk > 0 ? 0.5 / pk : 1;
+      const fade = Math.floor(sr * 0.03);
+      for (let k = 0; k < len; k++) d[k] *= sc * (k > len - fade ? (len - k) / fade : 1);
+      noteBufs[i] = buf;
+      await nextFrame();
+    }
+  }
+  try { initAudio(); await buildNoteBuffers(); } catch (_) {}   // saat loading (context masih 'suspended' sampai layar disentuh)
   function playTone(i, vel) {
     initAudio();
     if (!ac) return;
     if (ac.state === 'suspended') ac.resume();
+    const buf = noteBufs[i];
+    if (!buf) return;
     const t = ac.currentTime;
-    const f = NOTES[i].freq;
     const prev = voices[i];
     if (prev) { // redam bilah yang masih berdenging seperti tangan penabuh (mathet)
-      prev.gain.cancelScheduledValues(t);
-      prev.gain.setValueAtTime(prev.gain.value, t);
-      prev.gain.linearRampToValueAtTime(0, t + 0.035);
+      prev.g.gain.cancelScheduledValues(t);
+      prev.g.gain.setValueAtTime(prev.g.gain.value, t);
+      prev.g.gain.linearRampToValueAtTime(0, t + 0.035);
+      try { prev.s.stop(t + 0.04); } catch (_) {}
     }
-    const vg = ac.createGain();
-    vg.gain.value = vel;
-    vg.connect(master);
-    voices[i] = vg;
-    const lenMul = 1.25 - i * 0.05;
-    PARTIALS.forEach(([r, a, d]) => {
-      const o = ac.createOscillator();
-      o.type = 'sine';
-      o.frequency.value = f * r;
-      const g = ac.createGain();
-      const end = t + d * lenMul;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(a, t + 0.004);
-      g.gain.exponentialRampToValueAtTime(0.0001, end);
-      o.connect(g); g.connect(vg);
-      o.start(t); o.stop(end + 0.05);
-    });
-    const ns = ac.createBufferSource(); ns.buffer = noiseBuf;
-    const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f * 3.2; bp.Q.value = 1.2;
-    const ng = ac.createGain(); ng.gain.value = 0.22;
-    ns.connect(bp); bp.connect(ng); ng.connect(vg); ns.start(t);
+    const s = ac.createBufferSource(); s.buffer = buf;
+    const g = ac.createGain(); g.gain.value = vel;
+    s.connect(g); g.connect(master); s.start(t);
+    const v = { s, g }; voices[i] = v;
+    s.onended = () => { try { s.disconnect(); g.disconnect(); } catch (_) {} if (voices[i] === v) voices[i] = null; };
   }
   function playBuzz() {
     if (!ac) return;
@@ -747,8 +771,9 @@
     o.type = 'sawtooth'; o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.28);
     const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 650;
     const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.5, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
+    g.gain.exponentialRampToValueAtTime(0.3, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
     o.connect(lp); lp.connect(g); g.connect(master); o.start(t); o.stop(t + 0.38);
+    o.onended = () => { try { o.disconnect(); lp.disconnect(); g.disconnect(); } catch (_) {} };
   }
 
   /* ---------- Ketukan ---------- */
